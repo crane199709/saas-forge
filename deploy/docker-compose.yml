@@ -93,13 +93,13 @@ services:
 
   # rocketmq-client-java 只经 proxy 的 gRPC 端口通信（ADR-0012），因此只向宿主机暴露 8081。
   # 用独立的 cluster 模式 proxy：broker 内嵌的 local 模式会在路由中返回容器内 IP，宿主机上的服务连不上；
-  # cluster 模式沿用客户端请求中的地址。启动时 broker 尚未注册到 namesrv 会直接退出，靠 restart 重试。
+  # cluster 模式沿用客户端请求中的地址。禁用自动重启，由开发者按需启动；需等 broker 注册后再启动 proxy。
   rocketmq-proxy:
     image: apache/rocketmq:5.3.2
     command: ["sh", "mqproxy", "-n", "rocketmq-namesrv:9876", "-pc", "/home/rocketmq/conf/forge-proxy.json"]
     depends_on:
       - rocketmq-broker
-    restart: on-failure
+    restart: "no"
     environment:
       JAVA_OPT_EXT: "-Xms256m -Xmx256m"
     ports:
