@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { errorTip } from '../error-tip'
 import { ApiError } from '@crane199709/sdk'
 import { ErrorAlert, PageHeader, overlaySize, type ErrorTip } from '@crane199709/ui'
 import type {
@@ -18,6 +19,7 @@ const catalog = ref<PlatformPermission[]>([])
 const resources = ref<PlatformDataResource[]>([])
 const busy = ref(false)
 const error = ref<ErrorTip | null>(null)
+const refreshError = ref<ErrorTip | null>(null)
 
 // 「负责区域」是最常用的自定义条件：资源的区域等于 Operator 的负责区域，编辑器单独提供，保存为自定义条件。
 const regionCondition = {
@@ -91,6 +93,7 @@ function describe(role: PlatformRole) {
 }
 
 async function run(action: () => Promise<void>) {
+  if (busy.value) return false
   busy.value = true
   error.value = null
   try {
@@ -105,6 +108,22 @@ async function run(action: () => Promise<void>) {
   } finally {
     busy.value = false
   }
+}
+
+// 写入已确认成功，列表读取失败不能重新开放同一次提交。
+async function refreshList() {
+  await run(async () => {
+    refreshError.value = null
+    try {
+      await fetchRoles()
+    } catch (cause) {
+      const tip = errorTip(cause, t)
+      refreshError.value = {
+        ...tip,
+        message: t('result.savedRefreshFailed', { reason: tip.message }),
+      }
+    }
+  })
 }
 
 async function fetchRoles() {
@@ -149,6 +168,7 @@ function policies(): DataPolicy[] {
 }
 
 async function save() {
+  if (busy.value) return
   const role = editing.value
   let dataPolicies: DataPolicy[]
   try {
@@ -165,9 +185,11 @@ async function save() {
   const done = await run(async () => {
     if (role) await props.api.update(role.id, content)
     else await props.api.create({ code: draft.value.code.trim(), ...content })
-    await fetchRoles()
   })
-  if (done) dialogOpen.value = false
+  if (done) {
+    dialogOpen.value = false
+    await refreshList()
+  }
 }
 
 const remove = (role: PlatformRole) =>
@@ -204,6 +226,13 @@ onMounted(() =>
       </template>
     </PageHeader>
     <ErrorAlert v-if="error && !dialogOpen" class="page-error" :tip="error" />
+
+    <div v-if="refreshError" class="page-error">
+      <ErrorAlert :tip="refreshError" />
+      <el-button :loading="busy" data-testid="list-refresh-retry" @click="refreshList">{{
+        t('result.retryList')
+      }}</el-button>
+    </div>
 
     <el-table :data="roles" row-key="id" :empty-text="t('platformRole.empty')">
       <el-table-column :label="t('platformRole.name')" min-width="160">
@@ -262,6 +291,9 @@ onMounted(() =>
 
     <el-drawer
       v-model="dialogOpen"
+      :close-on-click-modal="!busy"
+      :close-on-press-escape="!busy"
+      :show-close="!busy"
       :size="overlaySize.drawerLg"
       :title="
         editing ? t('platformRole.editTitle', { name: editing.name }) : t('platformRole.create')

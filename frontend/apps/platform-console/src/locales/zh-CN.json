@@ -18,7 +18,9 @@
     "unknown": "请求失败，请稍后重试"
   },
   "result": {
-    "home": "返回首页"
+    "home": "返回首页",
+    "savedRefreshFailed": "保存已成功，列表刷新失败：{reason}",
+    "retryList": "重试加载列表"
   },
   "tenant": {
     "title": "租户",
@@ -140,6 +142,8 @@
     "none": "当前账号没有任何平台权限，请联系超级管理员分配角色"
   },
   "operator": {
+    "rolesFailed": "资料已保存，角色分配失败：{reason}。请重试分配角色。",
+    "retryRoles": "重试分配角色",
     "title": "运营账号",
     "create": "创建运营账号",
     "editTitle": "编辑运营账号：{name}",

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { errorTip } from '../error-tip'
 import { ApiError } from '@crane199709/sdk'
 import {
   ErrorAlert,
@@ -28,6 +29,7 @@ const plans = ref<Plan[]>([])
 const catalog = ref<CatalogPermissionTree>({ menus: [], others: [] })
 const busy = ref(false)
 const error = ref<ErrorTip | null>(null)
+const refreshError = ref<ErrorTip | null>(null)
 
 // 新建与编辑共用一个对话框：editing 为 null 时新建；编码只在新建时填写。
 const dialogOpen = ref(false)
@@ -96,6 +98,7 @@ function showError(cause: unknown) {
 }
 
 async function run(action: () => Promise<void>) {
+  if (busy.value) return false
   busy.value = true
   error.value = null
   try {
@@ -107,6 +110,22 @@ async function run(action: () => Promise<void>) {
   } finally {
     busy.value = false
   }
+}
+
+// 写入已确认成功，列表读取失败不能重新开放同一次提交。
+async function refreshList() {
+  await run(async () => {
+    refreshError.value = null
+    try {
+      await fetchPlans()
+    } catch (cause) {
+      const tip = errorTip(cause, t)
+      refreshError.value = {
+        ...tip,
+        message: t('result.savedRefreshFailed', { reason: tip.message }),
+      }
+    }
+  })
 }
 
 async function fetchPlans() {
@@ -136,6 +155,7 @@ async function open(plan: Plan | null) {
 }
 
 async function save() {
+  if (busy.value) return
   const plan = editing.value
   const { code, name, permissions, subApps, memberQuota, storageQuotaMb, tokenQuota } = draft.value
   // el-input-number 清空后为 null 或 undefined，统一按不限提交
@@ -150,9 +170,11 @@ async function save() {
   const done = await run(async () => {
     if (plan) await props.api.update(plan.id, content)
     else await props.api.create({ code: code.trim(), ...content })
-    await fetchPlans()
   })
-  if (done) dialogOpen.value = false
+  if (done) {
+    dialogOpen.value = false
+    await refreshList()
+  }
 }
 
 const remove = (plan: Plan) =>
@@ -174,6 +196,13 @@ onMounted(() => run(fetchPlans))
       </template>
     </PageHeader>
     <ErrorAlert v-if="error && !dialogOpen" class="page-error" :tip="error" />
+
+    <div v-if="refreshError" class="page-error">
+      <ErrorAlert :tip="refreshError" />
+      <el-button :loading="busy" data-testid="list-refresh-retry" @click="refreshList">{{
+        t('result.retryList')
+      }}</el-button>
+    </div>
 
     <el-table :data="plans" row-key="id" :empty-text="t('plan.empty')">
       <el-table-column prop="name" :label="t('plan.name')" min-width="140" show-overflow-tooltip />
@@ -219,6 +248,9 @@ onMounted(() => run(fetchPlans))
 
     <el-drawer
       v-model="dialogOpen"
+      :close-on-click-modal="!busy"
+      :close-on-press-escape="!busy"
+      :show-close="!busy"
       :size="overlaySize.drawerLg"
       :title="editing ? t('plan.editTitle', { name: editing.name }) : t('plan.create')"
     >

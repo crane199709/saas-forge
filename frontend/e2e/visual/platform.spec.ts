@@ -845,3 +845,146 @@ for (const width of [1440, 1024]) {
     })
   }
 }
+
+for (const [label, width, height] of viewports) {
+  test.describe(`save-result ${label}`, () => {
+    test.use({ viewport: { width, height } })
+    for (const [kind, url, base, editId, nameId, data] of [
+      ['plan', '/plans', '/platform/plans', 'plan-edit-pro', 'plan-name', plans],
+      ['sub-app', '/sub-apps', '/platform/sub-apps', 'sub-app-edit-demo', 'sub-app-name', subApps],
+      [
+        'operator',
+        '/operators',
+        '/iam/platform/operators',
+        'operator-edit-zhangwei',
+        'operator-display-name',
+        operators,
+      ],
+      [
+        'role',
+        '/roles',
+        '/iam/platform/roles',
+        'platform-role-edit-east-operations',
+        'platform-role-name',
+        roles,
+      ],
+    ] as const) {
+      test(`${kind} failure then saved with read-only retry`, async ({ page }) => {
+        const errors: string[] = []
+        page.on('pageerror', (error) => errors.push(error.message))
+        page.on('console', (message) => {
+          if (
+            ['error', 'warning'].includes(message.type()) &&
+            !message.text().includes('503 (Service Unavailable)')
+          )
+            errors.push(message.text())
+        })
+        await open(page, url)
+        await expect(page).toHaveURL(`http://127.0.0.1:5183${url}`)
+        await expect(page).toHaveTitle('SaaS Forge 平台控制台')
+        await expect(page.locator('vite-error-overlay')).toHaveCount(0)
+        await page.getByTestId(editId).click()
+        const dialog = page.getByRole('dialog')
+        const field = page.locator(`#${nameId}`)
+        await field.fill('已修改的业务名称')
+        await field.focus()
+        await page.keyboard.press('Tab')
+        expect(await field.evaluate((el) => document.activeElement !== el)).toBe(true)
+        let writes = 0
+        let reads = 0
+        let release!: () => void
+        const pending = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        await page.route(`**${base}/**`, async (route) => {
+          if (route.request().method() !== 'PUT') return route.fallback()
+          writes++
+          if (writes === 1)
+            return route.fulfill({
+              status: 503,
+              json: {
+                code: 'system.error',
+                httpStatus: 503,
+                userTip: '保存服务暂不可用',
+                traceId: 'write-failed',
+              },
+            })
+          await pending
+          return route.fulfill(ok(null))
+        })
+        const save = dialog.getByRole('button', { name: '保存', exact: true })
+        await save.click()
+        await expect(
+          dialog.getByRole('alert').filter({ hasText: '保存服务暂不可用' }),
+        ).toBeVisible()
+        await expect(field).toHaveValue('已修改的业务名称')
+        await page.route(`**${base}`, async (route) => {
+          reads++
+          return reads === 1
+            ? route.fulfill({
+                status: 503,
+                json: {
+                  code: 'system.error',
+                  httpStatus: 503,
+                  userTip: '列表读取暂不可用，请重试',
+                  traceId: 'list-read-failed',
+                },
+              })
+            : route.fulfill(ok(data))
+        })
+        await save.click()
+        await expect(save).toHaveClass(/is-loading/)
+        await save.click({ force: true })
+        if (kind !== 'operator') await field.press('Enter')
+        await dialog.locator('form').dispatchEvent('submit')
+        expect(writes).toBe(2)
+        release()
+        await expect(dialog).not.toBeVisible()
+        await expect(page.getByRole('alert')).toContainText('保存已成功，列表刷新失败')
+        await expect(page.getByRole('alert')).toContainText('list-read-failed')
+        await expect(page.getByRole('heading').first()).toHaveCSS('font-size', '20px')
+        await expectTableDensity(page)
+        await page.mouse.move(0, 0)
+        await expect(page).toHaveScreenshot(`save-result-${kind}-${label}.png`)
+        await page.getByTestId('list-refresh-retry').click()
+        await expect(page.getByTestId('list-refresh-retry')).toHaveCount(0)
+        expect(reads).toBe(2)
+        expect(writes).toBe(2)
+        expect(errors).toEqual([])
+      })
+    }
+    test('operator partial save retries roles only', async ({ page }) => {
+      await open(page, '/operators')
+      await page.getByTestId('operator-edit-zhangwei').click()
+      const dialog = page.getByRole('dialog')
+      await dialog.locator('.el-checkbox').filter({ hasText: '华东区域运营' }).click()
+      const writes: string[] = []
+      await page.route('**/iam/platform/operators/o1**', (route) => {
+        if (route.request().method() !== 'PUT') return route.fallback()
+        const path = new URL(route.request().url()).pathname
+        writes.push(path)
+        return path.endsWith('/roles') && writes.length === 2
+          ? route.fulfill({
+              status: 503,
+              json: {
+                code: 'system.error',
+                httpStatus: 503,
+                userTip: '角色服务暂不可用',
+                traceId: 'roles-failed',
+              },
+            })
+          : route.fulfill(ok(null))
+      })
+      await dialog.getByRole('button', { name: '保存', exact: true }).click()
+      await expect(dialog.getByRole('alert')).toContainText('资料已保存，角色分配失败')
+      await expect(dialog.getByRole('checkbox', { name: '华东区域运营' })).not.toBeChecked()
+      await expect(page.locator('#operator-display-name')).toBeDisabled()
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`save-result-operator-partial-${label}.png`)
+      await dialog.getByRole('button', { name: '重试分配角色' }).click()
+      await expect(dialog).not.toBeVisible()
+      expect(writes.filter((path) => path.endsWith('/o1'))).toHaveLength(1)
+      expect(writes.filter((path) => path.endsWith('/roles'))).toHaveLength(2)
+    })
+  })
+}

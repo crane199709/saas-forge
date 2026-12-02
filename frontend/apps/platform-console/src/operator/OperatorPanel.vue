@@ -14,10 +14,12 @@ const operators = ref<Operator[]>([])
 const roles = ref<PlatformRole[]>([])
 const busy = ref(false)
 const error = ref<ErrorTip | null>(null)
+const refreshError = ref<ErrorTip | null>(null)
 
 // 新建与编辑共用一个对话框：editing 为 null 时新建；账号与初始密码只在新建时填写。
 const dialogOpen = ref(false)
 const editing = ref<Operator | null>(null)
+const profileSaved = ref(false)
 const emptyDraft = () => ({
   account: '',
   displayName: '',
@@ -40,6 +42,7 @@ const roleNames = (ids: string[]) =>
     .join('、')
 
 async function run(action: () => Promise<void>) {
+  if (busy.value) return false
   busy.value = true
   error.value = null
   try {
@@ -53,12 +56,29 @@ async function run(action: () => Promise<void>) {
   }
 }
 
+// 写入已确认成功，列表读取失败不能重新开放同一次提交。
+async function refreshList() {
+  await run(async () => {
+    refreshError.value = null
+    try {
+      await fetchOperators()
+    } catch (cause) {
+      const tip = errorTip(cause, t)
+      refreshError.value = {
+        ...tip,
+        message: t('result.savedRefreshFailed', { reason: tip.message }),
+      }
+    }
+  })
+}
+
 async function fetchOperators() {
   operators.value = await props.api.list()
 }
 
 function open(operator: Operator | null) {
   error.value = null
+  profileSaved.value = false
   editing.value = operator
   draft.value = operator
     ? {
@@ -76,20 +96,33 @@ const sameRoles = (a: string[], b: string[]) =>
   a.length === b.length && a.every((id) => b.includes(id))
 
 async function save() {
+  if (busy.value) return
   const operator = editing.value
   const { account, displayName, password, region, roleIds } = draft.value
   const done = await run(async () => {
     const content = { displayName: displayName.trim(), region: region.trim() || undefined }
     if (operator) {
-      await props.api.update(operator.id, content)
+      if (!profileSaved.value) {
+        await props.api.update(operator.id, content)
+        profileSaved.value = true
+      }
       // 角色变化即时生效：该运营人员的旧 Token 失效，刷新后按新权限处理
-      if (!sameRoles(operator.roleIds, roleIds)) await props.api.assignRoles(operator.id, roleIds)
+      if (profileSaved.value && !sameRoles(operator.roleIds, roleIds))
+        await props.api.assignRoles(operator.id, roleIds)
     } else {
       await props.api.create({ account: account.trim(), password, roleIds, ...content })
     }
-    await fetchOperators()
   })
-  if (done) dialogOpen.value = false
+  if (!done && profileSaved.value && error.value) {
+    error.value = {
+      ...error.value,
+      message: t('operator.rolesFailed', { reason: error.value.message }),
+    }
+  }
+  if (done) {
+    dialogOpen.value = false
+    await refreshList()
+  }
 }
 
 const toggle = (operator: Operator) =>
@@ -158,6 +191,13 @@ onMounted(() =>
       :closable="false"
       :title="t('operator.resetMfaDone', { name: mfaResetName })"
     />
+
+    <div v-if="refreshError" class="page-error">
+      <ErrorAlert :tip="refreshError" />
+      <el-button :loading="busy" data-testid="list-refresh-retry" @click="refreshList">{{
+        t('result.retryList')
+      }}</el-button>
+    </div>
 
     <el-table :data="operators" row-key="id" :empty-text="t('operator.empty')">
       <el-table-column
@@ -230,6 +270,9 @@ onMounted(() =>
 
     <el-dialog
       v-model="dialogOpen"
+      :close-on-click-modal="!busy"
+      :close-on-press-escape="!busy"
+      :show-close="!busy"
       :width="overlaySize.dialogMd"
       :title="
         editing ? t('operator.editTitle', { name: editing.displayName }) : t('operator.create')
@@ -249,6 +292,7 @@ onMounted(() =>
         <el-form-item :label="t('operator.displayName')" for="operator-display-name">
           <el-input
             id="operator-display-name"
+            :disabled="profileSaved || busy"
             v-model="draft.displayName"
             maxlength="120"
             required
@@ -267,6 +311,7 @@ onMounted(() =>
         <el-form-item :label="t('operator.region')" for="operator-region">
           <el-input
             id="operator-region"
+            :disabled="profileSaved || busy"
             v-model="draft.region"
             :placeholder="t('operator.regionHint')"
             maxlength="64"
@@ -280,7 +325,7 @@ onMounted(() =>
           </el-checkbox-group>
         </el-form-item>
         <el-button native-type="submit" type="primary" :loading="busy">{{
-          t('operator.save')
+          profileSaved ? t('operator.retryRoles') : t('operator.save')
         }}</el-button>
       </el-form>
     </el-dialog>

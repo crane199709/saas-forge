@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { errorTip } from '../error-tip'
 import { ApiError } from '@crane199709/sdk'
 import { ErrorAlert, PageHeader, overlaySize, type ErrorTip } from '@crane199709/ui'
 import type { SubApp, SubAppApi } from './sub-app-api'
@@ -12,6 +13,7 @@ const { t } = useI18n()
 const apps = ref<SubApp[]>([])
 const busy = ref(false)
 const error = ref<ErrorTip | null>(null)
+const refreshError = ref<ErrorTip | null>(null)
 
 interface Pair {
   key: string
@@ -44,6 +46,7 @@ const describe = (values: Record<string, string>, separator: string) =>
     .join('；')
 
 async function run(action: () => Promise<void>) {
+  if (busy.value) return false
   busy.value = true
   error.value = null
   try {
@@ -58,6 +61,22 @@ async function run(action: () => Promise<void>) {
   } finally {
     busy.value = false
   }
+}
+
+// 写入已确认成功，列表读取失败不能重新开放同一次提交。
+async function refreshList() {
+  await run(async () => {
+    refreshError.value = null
+    try {
+      await fetchApps()
+    } catch (cause) {
+      const tip = errorTip(cause, t)
+      refreshError.value = {
+        ...tip,
+        message: t('result.savedRefreshFailed', { reason: tip.message }),
+      }
+    }
+  })
 }
 
 async function fetchApps() {
@@ -81,6 +100,7 @@ function open(app: SubApp | null) {
 }
 
 async function save() {
+  if (busy.value) return
   const app = editing.value
   const content = {
     name: draft.value.name.trim(),
@@ -91,9 +111,11 @@ async function save() {
   const done = await run(async () => {
     if (app) await props.api.update(app.id, content)
     else await props.api.create({ code: draft.value.code.trim(), ...content })
-    await fetchApps()
   })
-  if (done) dialogOpen.value = false
+  if (done) {
+    dialogOpen.value = false
+    await refreshList()
+  }
 }
 
 const remove = (app: SubApp) =>
@@ -119,6 +141,13 @@ onMounted(() => run(fetchApps))
       </template>
     </PageHeader>
     <ErrorAlert v-if="error && !dialogOpen" class="page-error" :tip="error" />
+
+    <div v-if="refreshError" class="page-error">
+      <ErrorAlert :tip="refreshError" />
+      <el-button :loading="busy" data-testid="list-refresh-retry" @click="refreshList">{{
+        t('result.retryList')
+      }}</el-button>
+    </div>
 
     <el-table :data="apps" row-key="code" :empty-text="t('subApp.empty')">
       <el-table-column
@@ -164,6 +193,9 @@ onMounted(() => run(fetchApps))
 
     <el-drawer
       v-model="dialogOpen"
+      :close-on-click-modal="!busy"
+      :close-on-press-escape="!busy"
+      :show-close="!busy"
       :size="overlaySize.drawerLg"
       :title="editing ? t('subApp.editTitle', { name: editing.name }) : t('subApp.create')"
     >
