@@ -4,6 +4,16 @@
 
 视觉参考是 [soybean-admin-element-plus](https://github.com/soybeanjs/soybean-admin-element-plus)（MIT），借鉴它的信息结构和克制的样式，代码按本仓库约定重写。线上样板是租户端 `/roles`（`apps/tenant-app/src/role/`）：新页面照它的结构写。
 
+## 租户端角色管理图例
+
+![角色管理页的标题、工作标签页、状态筛选和角色表格](../../frontend/e2e/visual/__screenshots__/roles-list-desktop.png)
+
+从上往下看：“角色管理”是页标题，表格中的名称和成员数是业务正文。“角色／成员分配”切换工作内容；下一行“未删除／已删除”决定列表包含哪些角色，按状态筛选理解。若页面提供表格／卡片切换，两种呈现应保留相同的筛选条件。
+
+![编辑角色保存失败后，抽屉保留已编辑的名称并显示错误和保存按钮](../../frontend/e2e/visual/__screenshots__/error-feedback-role-error-desktop.png)
+
+抽屉中的名称仍是用户填写的“订单审核查看员”，请求错误显示在抽屉内，右下保留“保存”入口。走查这个流程时，还要用 Tab 检查焦点、清空名称检查字段旁的反馈，并在保存请求返回前再次提交，核对只发出一次请求。验收条件见[表单状态验收](../standards/sub-app.md#表单状态验收)。
+
 ## 设计走查
 
 - 在 `frontend/` 下运行 `pnpm test:visual:update`，用例在 `frontend/e2e/visual/`，截图在 `frontend/e2e/visual/__screenshots__/`，用 Read 逐张查看。
